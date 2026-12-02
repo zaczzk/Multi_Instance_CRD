@@ -32,6 +32,8 @@ public partial class MainWindow : Window
         public Button Pill { get; set; } = null!;
         public Ellipse Dot { get; set; } = null!;
         public TextBlock Label { get; set; } = null!;
+        public Button LeftChoice { get; set; } = null!;
+        public Button RightChoice { get; set; } = null!;
         public ConnState State { get; set; } = ConnState.Idle;
         public string? Stats { get; set; }
         public ImageSource? Thumbnail { get; set; }
@@ -98,6 +100,11 @@ public partial class MainWindow : Window
 
         _config = AppConfig.Load();
         _mediatorScript = LoadMediatorScript();
+        // Split view comes back as it was left.
+        _split = _config.SplitView;
+        _splitLeft = _config.SplitLeft;
+        _splitRight = _config.SplitRight;
+        if (_split) _current = _splitLeft;
 
         _slots = new[]
         {
@@ -162,6 +169,7 @@ public partial class MainWindow : Window
         _trayIcon.LeftClick += ToggleWindowVisibility;
         _trayIcon.RightClick += ShowTrayMenu;
 
+        ApplyLayout(); // split view comes back as it was left
         RefreshPills();
         UpdateBarButtons();
 
@@ -206,22 +214,7 @@ public partial class MainWindow : Window
             }
         }
 
-        // Older builds could leave a clipboard decision saved in the shared profile, which would bypass
-        // the per-session check in PermissionRequested. Reset it so every request is asked again.
-        try
-        {
-            if (_slots[0].Core is { } core)
-            {
-                foreach (var origin in new[] { "https://remotedesktop.google.com", "https://remotedesktop.corp.google.com" })
-                {
-                    await core.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.ClipboardRead, origin, CoreWebView2PermissionState.Default);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            CrashLog.Write("Could not reset saved clipboard permission", ex.Message);
-        }
+        await GrantCrdClipboardAsync();
 
         ApplyLayout();
         ApplySessionActivity();
@@ -269,12 +262,11 @@ public partial class MainWindow : Window
         core.PermissionRequested += (_, args) =>
         {
             bool isCrd = Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) && AppConfig.IsCrdUri(uri);
-            // Clipboard sync only for the session you are working in; everything else is declined.
-            // Not saved to the (shared) profile, so the decision is made per request and per session.
-            args.SavesInProfile = false;
-            args.State = isCrd && args.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && slot.Index == _current
-                ? CoreWebView2PermissionState.Allow
-                : CoreWebView2PermissionState.Deny;
+            // Clipboard read is allowed for Chrome Remote Desktop only, and saved, so the page sees it as
+            // "granted" (see GrantCrdClipboardAsync). Everything else is declined and not remembered.
+            bool allow = isCrd && args.PermissionKind == CoreWebView2PermissionKind.ClipboardRead;
+            args.SavesInProfile = allow;
+            args.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             args.Handled = true;
         };
 
@@ -322,6 +314,30 @@ public partial class MainWindow : Window
         core.ProcessFailed += (_, args) => OnProcessFailed(slot, args);
 
         core.Navigate(_config.GetSession(slot.Index).Url);
+    }
+
+    /// <summary>
+    /// Chrome Remote Desktop only syncs this PC's clipboard to the remote computer when
+    /// navigator.permissions.query({name:"clipboard-read"}) says "granted": on every focusin it checks that
+    /// first and skips the read otherwise. A permission allowed per request (never saved) always reads back as
+    /// "prompt", so clipboard sync never ran. Saving the grant for the CRD origins fixes that.
+    /// It stays scoped: Chromium only lets a page read the clipboard while it has focus, so only the pane
+    /// you are working in can read it, never a hidden background session.
+    /// </summary>
+    private async Task GrantCrdClipboardAsync()
+    {
+        try
+        {
+            if (_slots.Select(s => s.Core).FirstOrDefault(c => c != null) is not { } core) return;
+            foreach (var origin in new[] { "https://remotedesktop.google.com", "https://remotedesktop.corp.google.com" })
+            {
+                await core.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.ClipboardRead, origin, CoreWebView2PermissionState.Allow);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("Could not grant clipboard access to Chrome Remote Desktop", ex.Message);
+        }
     }
 
     private bool _browserFailureHandled;
@@ -396,6 +412,12 @@ public partial class MainWindow : Window
         {
             MarkActive(slot.Index);
         }
+        else if (msg.StartsWith("CLIPBOARD:", StringComparison.Ordinal))
+        {
+            // args.Source is the URI of the document that posted (only top-level documents reach this event;
+            // iframes post to CoreWebView2Frame.WebMessageReceived, which the app does not subscribe to).
+            CopyFromRemote(slot, args.Source, msg["CLIPBOARD:".Length..]);
+        }
         else if (msg.StartsWith("CONN_STATE:", StringComparison.Ordinal))
         {
             slot.State = msg["CONN_STATE:".Length..] switch
@@ -423,6 +445,30 @@ public partial class MainWindow : Window
                 if (ThumbnailPopup.IsOpen && _hoveredSlot == slot.Index) UpdatePeekText(slot);
             }
             catch { }
+        }
+    }
+
+    /// <summary>
+    /// Text copied on a remote computer whose pane does not have focus (split view): Chromium would refuse to
+    /// put it on the clipboard, so the page hands it over. Only from a CRD session that is on screen while
+    /// this app is in front, so a hidden session or one you are not looking at can't change your clipboard.
+    /// </summary>
+    private void CopyFromRemote(Slot slot, string? sender, string text)
+    {
+        if (text.Length > 4 * 1024 * 1024 || !IsVisible || WindowState == WindowState.Minimized ||
+            !IsShown(slot.Index) || !IsOurWindowActive()) return;
+        // The document that sent the text must itself be a CRD session page (not just the WebView's current URL).
+        if (!Uri.TryCreate(sender, UriKind.Absolute, out var uri) || !AppConfig.IsCrdUri(uri) ||
+            !uri.AbsolutePath.StartsWith("/access/session/", StringComparison.OrdinalIgnoreCase)) return;
+
+        // One attempt: WPF already retries briefly if another app has the clipboard open.
+        try
+        {
+            Clipboard.SetDataObject(text, copy: true);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("Could not copy text from the remote computer", ex.Message);
         }
     }
 
@@ -468,6 +514,7 @@ public partial class MainWindow : Window
             if (target != _splitLeft && target != _splitRight)
             {
                 if (_current == _splitLeft) _splitLeft = target; else _splitRight = target;
+                SaveSplit();
             }
             _current = target;
             ApplyLayout();
@@ -501,23 +548,87 @@ public partial class MainWindow : Window
 
     private bool IsShown(int index) => _split ? index == _splitLeft || index == _splitRight : index == _current;
 
-    private void ToggleSplit()
+    private void ToggleSplit(bool focus = true)
     {
-        _split = !_split;
         if (_split)
         {
-            _splitLeft = _current;
+            SetSplit(false, _splitLeft, _splitRight, focus);
+            return;
+        }
+
+        // Turning on: the pair used last time, as long as the session you are looking at is one of them.
+        int left = _config.SplitLeft, right = _config.SplitRight;
+        if (_current != left && _current != right)
+        {
+            left = _current;
             // Second pane: the last session you were in, unless another one is connected and it isn't.
             var others = _slots.Where(s => s.Index != _current).ToList();
             var last = others.FirstOrDefault(s => s.Index == _lastBackground);
-            _splitRight = (last != null && last.State == ConnState.Connected ? last
+            right = (last != null && last.State == ConnState.Connected ? last
                 : others.FirstOrDefault(s => s.State == ConnState.Connected) ?? last ?? others[0]).Index;
-            ResetSplitRatio();
         }
+        SetSplit(true, left, right, focus);
+    }
+
+    /// <summary>Turns split view on or off with the given sessions in the left and right panes, and remembers it.</summary>
+    private void SetSplit(bool on, int left, int right, bool focus = true)
+    {
+        if (left == right) right = left % AppConfig.SessionCount + 1;
+        _split = on;
+        _splitLeft = left;
+        _splitRight = right;
+        if (on && !IsShown(_current))
+        {
+            _lastBackground = _current;
+            _current = left;
+        }
+        SaveSplit();
+
         ApplyLayout();
         RefreshPills();
         ApplySessionActivity();
         UpdateBarButtons();
+        UpdateSplitPopup();
+        if (focus) CurrentSlot.View.Focus();
+    }
+
+    /// <summary>Puts a session in one pane (turning split view on if needed). Picking the other pane's session swaps them.</summary>
+    private void ShowInPane(int index, bool leftPane)
+    {
+        int left = _split ? _splitLeft : _config.SplitLeft;
+        int right = _split ? _splitRight : _config.SplitRight;
+        if (!_split)
+        {
+            // Coming from a single session: it stays on screen in the other pane.
+            if (leftPane) right = _current; else left = _current;
+        }
+
+        if (leftPane)
+        {
+            if (index == right) right = left;
+            left = index;
+        }
+        else
+        {
+            if (index == left) left = right;
+            right = index;
+        }
+        // Focus stays put while the menu is open; it moves to the session when the menu closes.
+        SetSplit(true, left, right, focus: false);
+    }
+
+    private void SwapSplitSides()
+    {
+        if (_split) SetSplit(true, _splitRight, _splitLeft, focus: false);
+    }
+
+    private void SaveSplit()
+    {
+        if (_config.SplitView == _split && _config.SplitLeft == _splitLeft && _config.SplitRight == _splitRight) return;
+        _config.SplitView = _split;
+        _config.SplitLeft = _splitLeft;
+        _config.SplitRight = _splitRight;
+        _config.Save();
     }
 
     private void ApplyLayout()
@@ -525,7 +636,7 @@ public partial class MainWindow : Window
         if (_split)
         {
             ColDivider.Width = GridLength.Auto;
-            if (ColRight.Width.Value == 0) ResetSplitRatio();
+            if (ColRight.Width.Value == 0) ApplySplitRatio(_config.SplitRatio);
             SplitDivider.Visibility = Visibility.Visible;
             foreach (var slot in _slots)
             {
@@ -551,13 +662,38 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplySplitRatio(double ratio)
+    {
+        ratio = AppConfig.ClampSplitRatio(ratio);
+        ColLeft.Width = new GridLength(ratio, GridUnitType.Star);
+        ColRight.Width = new GridLength(1 - ratio, GridUnitType.Star);
+    }
+
+    private void SaveSplitRatio(double ratio)
+    {
+        ratio = AppConfig.ClampSplitRatio(ratio);
+        if (Math.Abs(_config.SplitRatio - ratio) < 0.0005) return;
+        _config.SplitRatio = ratio;
+        _config.Save();
+    }
+
+    /// <summary>Equal halves: on a 32:9 ultrawide that is two 16:9 panes.</summary>
     private void ResetSplitRatio()
     {
-        ColLeft.Width = new GridLength(1, GridUnitType.Star);
-        ColRight.Width = new GridLength(1, GridUnitType.Star);
+        ApplySplitRatio(0.5);
+        SaveSplitRatio(0.5);
     }
 
     private void SplitDivider_MouseDoubleClick(object sender, MouseButtonEventArgs e) => ResetSplitRatio();
+
+    private void SplitDivider_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        double total = ColLeft.ActualWidth + ColRight.ActualWidth;
+        if (total <= 0) return;
+        double ratio = AppConfig.ClampSplitRatio(ColLeft.ActualWidth / total);
+        ApplySplitRatio(ratio); // also keeps a pane from being dragged away entirely
+        SaveSplitRatio(ratio);
+    }
 
     /// <summary>Sound only from the focused session; video paused for sessions that are off screen (if enabled).</summary>
     private void ApplySessionActivity()
@@ -567,10 +703,11 @@ public partial class MainWindow : Window
 
     private void ApplySessionActivity(Slot slot)
     {
-        var core = slot.Core;
-        if (core == null) return;
         try
         {
+            // Inside the try: after the browser process dies, even reading CoreWebView2 throws.
+            var core = slot.Core;
+            if (core == null) return;
             core.IsMuted = slot.Index != _current;
             bool keepRunning = (IsVisible && IsShown(slot.Index)) || !_config.PauseBackgroundSessions;
             core.MemoryUsageTargetLevel = keepRunning ? CoreWebView2MemoryUsageTargetLevel.Normal : CoreWebView2MemoryUsageTargetLevel.Low;
@@ -681,6 +818,7 @@ public partial class MainWindow : Window
 
         _barVisible = false;
         KeysPopup.IsOpen = false;
+        SplitPopup.IsOpen = false;
         ThumbnailPopup.IsOpen = false;
 
         if (!animate)
@@ -726,7 +864,7 @@ public partial class MainWindow : Window
     /// <summary>Polls the cursor while the bar is hidden: resting at the top edge of the window reveals it.</summary>
     private void RevealTimer_Tick(object? sender, EventArgs e)
     {
-        if (_barVisible || !IsVisible || WindowState == WindowState.Minimized || !IsOurWindowActive() || !IsCursorInRevealZone())
+        if (_barVisible || _settingsDialog != null || !IsVisible || WindowState == WindowState.Minimized || !IsOurWindowActive() || !IsCursorInRevealZone())
         {
             _revealDwellStart = null;
             return;
@@ -754,11 +892,16 @@ public partial class MainWindow : Window
             _hideTimer.Stop();
             return;
         }
-        if (KeysPopup.IsOpen || IsCursorOverBar() || ThumbnailPopup.IsMouseOver || IsCursorInRevealZone()) return;
+        if (KeysPopup.IsOpen || SplitPopup.IsOpen || IsCursorOverBar() || ThumbnailPopup.IsMouseOver || IsCursorInRevealZone()) return;
         HideBar();
     }
 
-    /// <summary>The thin strip along the top edge of the window, as wide as the bar (plus some slack).</summary>
+    /// <summary>
+    /// The strip along the top edge of the window, as wide as the bar (plus some slack).
+    /// Normally the screen edge stops the pointer there, so a thin strip is enough. When another monitor
+    /// sits directly above (stacked monitors), nothing stops the pointer: it slides straight through the
+    /// edge, so the strip is taller and reaches a little way into the monitor above to catch an overshoot.
+    /// </summary>
     private bool IsCursorInRevealZone()
     {
         if (!GetCursorPos(out var cursor) || !GetClientRect(Handle, out var client)) return false;
@@ -772,9 +915,31 @@ public partial class MainWindow : Window
         {
             half = Math.Max(half, (bar.Right - bar.Left) / 2);
         }
+        if (cursor.X < center - half || cursor.X > center + half) return false;
 
-        return cursor.Y >= origin.Y - 1 && cursor.Y <= origin.Y + 2 &&
-               cursor.X >= center - half && cursor.X <= center + half;
+        int above = 1, below = 2;
+        if (IsAnotherMonitorAbove(cursor.X, origin.Y))
+        {
+            double scale = Math.Max(GetDpiForWindow(Handle), 96u) / 96.0;
+            above = (int)Math.Round(OvershootZone * scale);
+            below = (int)Math.Round(SoftEdgeZone * scale);
+        }
+        return cursor.Y >= origin.Y - above && cursor.Y <= origin.Y + below;
+    }
+
+    /// <summary>How far into a monitor above the window an overshoot still counts (96-DPI pixels).</summary>
+    private const int OvershootZone = 40;
+    /// <summary>Depth of the reveal strip inside the window when its top edge is not a screen edge (96-DPI pixels).</summary>
+    private const int SoftEdgeZone = 6;
+
+    /// <summary>
+    /// True when the pixel row just above the window's client area belongs to a different monitor,
+    /// i.e. the pointer can move straight past the top edge instead of stopping on it.
+    /// </summary>
+    private bool IsAnotherMonitorAbove(int x, int top)
+    {
+        var aboveMonitor = MonitorFromPoint(new POINT { X = x, Y = top - 1 }, MONITOR_DEFAULTTONULL);
+        return aboveMonitor != IntPtr.Zero && aboveMonitor != MonitorFromWindow(Handle, MONITOR_DEFAULTTONEAREST);
     }
 
     /// <summary>True when the pointer is over the visible bar itself (not its transparent shadow margin).</summary>
@@ -820,7 +985,54 @@ public partial class MainWindow : Window
             pill.MouseLeave += (_, _) => _thumbnailCloseTimer.Start();
             slot.Pill = pill;
             SessionPills.Children.Add(pill);
+
+            slot.LeftChoice = CreatePaneChoice(index, leftPane: true);
+            slot.RightChoice = CreatePaneChoice(index, leftPane: false);
+            SplitLeftChoices.Children.Add(slot.LeftChoice);
+            SplitRightChoices.Children.Add(slot.RightChoice);
         }
+    }
+
+    private Button CreatePaneChoice(int index, bool leftPane)
+    {
+        var button = new Button
+        {
+            Style = (Style)FindResource("SessionPillStyle"),
+            Content = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
+            Margin = new Thickness(1, 0, 1, 0),
+        };
+        button.Click += (_, _) => ShowInPane(index, leftPane);
+        return button;
+    }
+
+    /// <summary>Brings the split view menu in line with the current layout and session names.</summary>
+    private void UpdateSplitPopup()
+    {
+        ChkSplit.IsChecked = _split;
+        int left = _split ? _splitLeft : _config.SplitLeft;
+        int right = _split ? _splitRight : _config.SplitRight;
+        foreach (var slot in _slots)
+        {
+            var name = _config.GetSession(slot.Index).DisplayName;
+            UpdatePaneChoice(slot.LeftChoice, name, slot.Index == left, "left");
+            UpdatePaneChoice(slot.RightChoice, name, slot.Index == right, "right");
+        }
+        BtnSwapSides.IsEnabled = _split;
+        BtnSwapSides.Opacity = _split ? 1 : 0.4;
+        BtnEqualWidths.IsEnabled = _split;
+        BtnEqualWidths.Opacity = _split ? 1 : 0.4;
+        TxtSplitHint.Text = $"Pick a computer for each side. {Shortcuts.KeysFor(ShortcutAction.ToggleSplit)} turns side by side on or off; drag the divider to resize. Remembered next time.";
+    }
+
+    private void UpdatePaneChoice(Button button, string name, bool selected, string side)
+    {
+        ((TextBlock)button.Content).Text = name;
+        bool active = selected && _split;
+        button.Background = active ? (Brush)FindResource("SelectedBrush") : selected ? (Brush)FindResource("PressedBrush") : Brushes.Transparent;
+        button.Foreground = (Brush)FindResource(selected ? "TextPrimaryBrush" : "TextSecondaryBrush");
+        ((TextBlock)button.Content).FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        button.ToolTip = selected ? $"{name} is on the {side}" : $"Show {name} on the {side}";
+        AutomationProperties.SetName(button, $"{name} on the {side}{(selected ? ", selected" : "")}");
     }
 
     private void RefreshPills()
@@ -847,6 +1059,7 @@ public partial class MainWindow : Window
                 $"Session {slot.Index}: {slot.Label.Text}, {StatusText(slot.State).ToLowerInvariant()}{(focused ? ", current" : "")}");
         }
         if (ThumbnailPopup.IsOpen && _hoveredSlot > 0) UpdatePeekText(SlotAt(_hoveredSlot));
+        if (SplitPopup.IsOpen) UpdateSplitPopup();
         _trayIcon.UpdateTooltip($"Multi-Instance CRD — {_config.GetSession(_current).DisplayName}");
     }
 
@@ -861,7 +1074,7 @@ public partial class MainWindow : Window
     private void UpdateBarButtons()
     {
         BtnSplit.Foreground = (Brush)FindResource(_split ? "AccentBrush" : "TextPrimaryBrush");
-        BtnSplit.ToolTip = $"{(_split ? "Turn off split view" : "Split view: two sessions side by side")}  ({Shortcuts.KeysFor(ShortcutAction.ToggleSplit)})";
+        BtnSplit.ToolTip = $"Side by side: two sessions at once, pick which  ({Shortcuts.KeysFor(ShortcutAction.ToggleSplit)} turns it {(_split ? "off" : "on")})";
         BtnFullscreen.Content = _isFullscreen ? "" : "";
         BtnFullscreen.ToolTip = $"{(_isFullscreen ? "Exit fullscreen" : "Fullscreen")}  ({Shortcuts.KeysFor(ShortcutAction.ToggleFullscreen)})";
         BtnPin.Content = _config.PinBar ? "" : "";
@@ -887,6 +1100,7 @@ public partial class MainWindow : Window
     {
         var lines = new List<string> { $"{_config.GetSession(slot.Index).DisplayName} · {StatusText(slot.State)}" };
         if (slot.Stats != null && slot.State == ConnState.Connected) lines.Add(slot.Stats);
+        if (_split && IsShown(slot.Index)) lines.Add(slot.Index == _splitLeft ? "Left side" : "Right side");
         lines.Add(slot.Index == _current ? "Current session" : $"Click to switch  ({Shortcuts.KeysFor((ShortcutAction)(slot.Index - 1))})");
         TxtThumbnail.Text = string.Join("\n", lines);
     }
@@ -907,7 +1121,30 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void BtnSplit_Click(object sender, RoutedEventArgs e) => ToggleSplit();
+    private void BtnSplit_Click(object sender, RoutedEventArgs e)
+    {
+        KeysPopup.IsOpen = false;
+        ThumbnailPopup.IsOpen = false;
+        UpdateSplitPopup();
+        SplitPopup.IsOpen = !SplitPopup.IsOpen;
+    }
+
+    private void ChkSplit_Changed(object sender, RoutedEventArgs e)
+    {
+        // Also raised when UpdateSplitPopup syncs the switch; only act on a real change.
+        if ((ChkSplit.IsChecked == true) == _split) return;
+        // Keyboard focus stays put until the menu closes, so the menu does not close under the pointer.
+        ToggleSplit(focus: false);
+    }
+
+    private void BtnSwapSides_Click(object sender, RoutedEventArgs e) => SwapSplitSides();
+    private void BtnEqualWidths_Click(object sender, RoutedEventArgs e) => ResetSplitRatio();
+
+    private void SplitPopup_Closed(object? sender, EventArgs e)
+    {
+        if (!_config.PinBar && _barVisible) _hideTimer.Start();
+        if (IsVisible) CurrentSlot.View.Focus();
+    }
     private void BtnKeys_Click(object sender, RoutedEventArgs e) => KeysPopup.IsOpen = !KeysPopup.IsOpen;
     private void BtnFullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
     private void BtnPin_Click(object sender, RoutedEventArgs e) => SetPinned(!_config.PinBar);
@@ -1000,7 +1237,7 @@ public partial class MainWindow : Window
     /// </summary>
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN) && IsOurWindowActive())
+        if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN) && _settingsDialog == null && IsOurWindowActive())
         {
             var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
             bool ctrl = IsKeyDown(VK_LCONTROL) || IsKeyDown(VK_RCONTROL);
@@ -1036,9 +1273,15 @@ public partial class MainWindow : Window
         var fg = GetForegroundWindow();
         if (fg == IntPtr.Zero) return false;
         var main = Handle;
-        var root = GetAncestor(fg, GA_ROOT);
-        var owner = GetAncestor(fg, GA_ROOTOWNER);
-        return fg == main || root == main || owner == main;
+        // Walk up the owner chain by hand: GA_ROOTOWNER stops at the bar window (and Settings), because
+        // GetParent does not report the owner of a non-popup window, so they would not count as ours.
+        var window = GetAncestor(fg, GA_ROOT);
+        for (int i = 0; i < 4 && window != IntPtr.Zero; i++)
+        {
+            if (window == main) return true;
+            window = NativeMethods.GetWindow(window, GW_OWNER);
+        }
+        return false;
     }
 
     private void UpdateGlobalHotkey()
@@ -1117,6 +1360,13 @@ public partial class MainWindow : Window
         {
             HideBar(animate: false);
             _revealTimer.Stop();
+            // Minimise goes to the tray instead of the taskbar (if enabled). After this event, so the
+            // window is hidden from its minimised state; RestoreFromTray brings back the previous state.
+            // Not while Settings is open: the dialog's "bring Settings to the front" paths would never show it again.
+            if (_config.MinimizeToTray && !_exiting && IsVisible && _settingsDialog == null) Dispatcher.BeginInvoke(() =>
+            {
+                if (WindowState == WindowState.Minimized && IsVisible && _settingsDialog == null) HideToTray();
+            });
         }
     }
 
@@ -1140,7 +1390,7 @@ public partial class MainWindow : Window
         Hide();
         ApplySessionActivity(); // IsVisible is now false: every session pauses (if enabled)
 
-        if (!_trayHintShown && _config.MinimizeToTrayOnClose)
+        if (!_trayHintShown && (_config.MinimizeToTrayOnClose || _config.MinimizeToTray))
         {
             _trayHintShown = true;
             _trayIcon.ShowNotification("Still running in the tray",
@@ -1194,6 +1444,18 @@ public partial class MainWindow : Window
             item.Click += (_, _) => { RestoreFromTray(); SwitchToSession(index); };
             menu.Items.Add(item);
         }
+
+        menu.Items.Add(new Separator());
+        var split = new MenuItem { Header = $"Side by side ({Shortcuts.KeysFor(ShortcutAction.ToggleSplit)})", IsChecked = _split };
+        split.Click += (_, _) => { RestoreFromTray(); ToggleSplit(); };
+        menu.Items.Add(split);
+        var bar = new MenuItem { Header = $"Show the top bar ({Shortcuts.KeysFor(ShortcutAction.ToggleBar)})" };
+        bar.Click += (_, _) =>
+        {
+            RestoreFromTray();
+            ShowBar(); // stays until the pointer has been over it and left, like Ctrl+Alt+B
+        };
+        menu.Items.Add(bar);
 
         menu.Items.Add(new Separator());
         var settings = new MenuItem { Header = "Settings…" };

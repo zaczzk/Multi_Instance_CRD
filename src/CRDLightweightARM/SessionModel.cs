@@ -39,7 +39,16 @@ public class AppConfig
     public int BarRevealDelayMs { get; set; } = 220;
     public bool StartFullscreen { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    /// <summary>Minimising hides the window to the tray (no taskbar button) instead of the taskbar.</summary>
+    public bool MinimizeToTray { get; set; } = true;
     public bool GlobalHotkeyEnabled { get; set; } = true;
+
+    /// <summary>Split view (two sessions side by side) and its layout, remembered across restarts.</summary>
+    public bool SplitView { get; set; } = false;
+    public int SplitLeft { get; set; } = 1;
+    public int SplitRight { get; set; } = 2;
+    /// <summary>Share of the width given to the left pane (0.5 = equal halves).</summary>
+    public double SplitRatio { get; set; } = 0.5;
 
     public List<SessionItem> Sessions { get; set; } = new();
 
@@ -91,7 +100,12 @@ public class AppConfig
         }
         Sessions = normalized;
         BarRevealDelayMs = Math.Clamp(BarRevealDelayMs, 0, 2000);
+        if (SplitLeft < 1 || SplitLeft > SessionCount) SplitLeft = 1;
+        if (SplitRight < 1 || SplitRight > SessionCount || SplitRight == SplitLeft) SplitRight = SplitLeft % SessionCount + 1;
+        SplitRatio = ClampSplitRatio(SplitRatio);
     }
+
+    public static double ClampSplitRatio(double ratio) => double.IsFinite(ratio) ? Math.Clamp(ratio, 0.15, 0.85) : 0.5;
 
     /// <summary>Carries over settings from versions before the 2026 refactor that were renamed.</summary>
     private static void MigrateLegacySettings(AppConfig config, string json)

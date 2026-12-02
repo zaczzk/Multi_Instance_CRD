@@ -16,7 +16,10 @@
 #define AppPublisher "zaczzk"
 #define AppURL "https://github.com/zaczzk/Multi_Instance_CRD"
 #define AppExeName "CRDLightweightARM.exe"
-#define AppId "{{E7D6502B-1912-4BD1-92BE-749C1E1B4A5B}"
+#define AppGuid "E7D6502B-1912-4BD1-92BE-749C1E1B4A5B"
+; "{{" is an escaped "{" in [Setup] only. [Code] strings are literal, so they build the key from AppGuid.
+#define AppId "{{" + AppGuid + "}"
+#define UninstallKeyName "{" + AppGuid + "}_is1"
 
 [Setup]
 AppId={#AppId}
@@ -197,7 +200,7 @@ begin
   #endif
 
   // Check existing installation version in registry
-  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppId}_is1';
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#UninstallKeyName}';
   if RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', InstalledVersion) or
      RegQueryStringValue(HKLM, UninstallKey, 'DisplayVersion', InstalledVersion) then
   begin

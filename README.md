@@ -19,13 +19,14 @@ Runs natively on **Windows on ARM (Snapdragon X)** and **x64 (Intel / AMD)**.
 ## Features
 
 - **Three sessions, instant switching.** Each slot stays connected in the background; switch with a click or `Ctrl + Alt + 1/2/3`.
-- **Split view.** Two sessions side by side, with a draggable divider.
-- **Auto-hiding top bar.** Rest the pointer at the top edge of the window to show it. Pin it if you prefer it always visible.
+- **Side by side.** Two computers at once, with a draggable divider. The split button on the top bar opens a small menu to turn it on and pick which session goes on the left and which on the right (picking the other side's session swaps them). `Ctrl + Alt + C` turns it on or off. The layout, the pair and the divider position are remembered next time. On a 32:9 ultrawide, **Equal widths** gives two 16:9 halves.
+- **Auto-hiding top bar.** Rest the pointer at the top edge of the window, near the middle, to show it. If another monitor sits directly above, the pointer doesn't stop at that edge, so resting it just past the edge (up to about 40 px into the monitor above) also shows the bar. You can also press `Ctrl + Alt + B` or use **Show the top bar** in the tray menu. Pin it if you prefer it always visible.
 - **Live status.** Each session tab shows connected / connecting / not connected. Hover a tab for latency, frame rate and a preview of background sessions.
 - **Reconnects where you left off.** Each slot remembers the last computer it connected to.
 - **Send keys** such as Ctrl + Alt + Del, Ctrl + Shift + Esc and the Windows key to the remote computer.
 - **Saves power.** Video in background sessions is paused (the connection stays open), and only the focused session plays sound.
-- **Tray mode.** Closing the window keeps it running in the tray; `Ctrl + Alt + R` brings it back from anywhere.
+- **Clipboard sync.** Copy and paste between this PC and the remote computers, in both panes of side by side. Chrome Remote Desktop sends your clipboard to a computer when you click into its session. Text copied on a remote computer lands on this PC's clipboard, even from the pane you are not working in, as long as the app is in front. Hidden background sessions never read or change your clipboard. Clipboard access is granted to the Chrome Remote Desktop site as a whole (remotedesktop.google.com), not only to session pages. In side by side, both computers share this PC's clipboard: text copied on one reaches the other when you click into it.
+- **Tray mode.** Minimising or closing the window keeps it running in the tray with no taskbar button; `Ctrl + Alt + R` or the tray icon brings it back. Both can be switched off in Settings. With the default setting, `Win + M` and `Win + D` also send the app to the tray, and `Win + Shift + M` or a second `Win + D` will not bring it back; use the tray icon or `Ctrl + Alt + R`.
 
 ---
 
@@ -51,7 +52,7 @@ These work while the app is in front. They use `Ctrl + Alt` so they rarely clash
 | :--- | :--- |
 | `Ctrl + Alt + 1` / `2` / `3` | Switch to session 1, 2 or 3 |
 | `Ctrl + Alt + Tab` | Next session |
-| `Ctrl + Alt + C` | Split view on / off |
+| `Ctrl + Alt + C` | Side by side on / off |
 | `Ctrl + Alt + F` | Fullscreen on / off |
 | `Ctrl + Alt + B` | Show / hide the top bar |
 | `Ctrl + Alt + R` | Show / hide the app (works from anywhere) |

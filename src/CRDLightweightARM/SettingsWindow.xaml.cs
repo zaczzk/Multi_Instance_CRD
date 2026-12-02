@@ -69,6 +69,7 @@ public partial class SettingsWindow : Window
         ChkPin.IsChecked = config.PinBar;
         ChkFullscreen.IsChecked = config.StartFullscreen;
         ChkTray.IsChecked = config.MinimizeToTrayOnClose;
+        ChkMinimizeTray.IsChecked = config.MinimizeToTray;
         ChkHotkey.Content = $"Global shortcut {Shortcuts.GlobalShowHideKeys} to show / hide";
         ChkHotkey.IsChecked = config.GlobalHotkeyEnabled;
         TxtDataPath.Text = $"Settings and sign-in data: {AppConfig.DataDirectory}";
@@ -105,6 +106,7 @@ public partial class SettingsWindow : Window
         _config.PinBar = ChkPin.IsChecked == true;
         _config.StartFullscreen = ChkFullscreen.IsChecked == true;
         _config.MinimizeToTrayOnClose = ChkTray.IsChecked == true;
+        _config.MinimizeToTray = ChkMinimizeTray.IsChecked == true;
         _config.GlobalHotkeyEnabled = ChkHotkey.IsChecked == true;
 
         DialogResult = true;
