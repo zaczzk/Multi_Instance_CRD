@@ -34,7 +34,7 @@ public class AppConfig
     public bool PauseBackgroundSessions { get; set; } = true;
 
     /// <summary>Keep the top bar visible instead of auto-hiding it.</summary>
-    public bool PinBar { get; set; } = false;
+    public bool PinBar { get; set; } = true;
 
     public int BarRevealDelayMs { get; set; } = 220;
     public bool StartFullscreen { get; set; } = true;
