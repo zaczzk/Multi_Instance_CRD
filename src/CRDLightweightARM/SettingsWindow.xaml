@@ -101,6 +101,7 @@
                     <CheckBox x:Name="ChkPin" Style="{StaticResource ToggleSwitchStyle}" Content="Keep the top bar visible"/>
                     <TextBlock Style="{StaticResource Hint}" Text="When off, rest the pointer at the top edge to show it."/>
                     <CheckBox x:Name="ChkFullscreen" Style="{StaticResource ToggleSwitchStyle}" Content="Start in fullscreen"/>
+                    <CheckBox x:Name="ChkMinimizeTray" Style="{StaticResource ToggleSwitchStyle}" Content="Minimise to tray instead of the taskbar"/>
                     <CheckBox x:Name="ChkTray" Style="{StaticResource ToggleSwitchStyle}" Content="Closing the window keeps it in the tray"/>
                     <CheckBox x:Name="ChkHotkey" Style="{StaticResource ToggleSwitchStyle}"/>
 

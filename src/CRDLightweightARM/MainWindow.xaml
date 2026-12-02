@@ -26,7 +26,8 @@
                           ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
                           Background="#141416" Cursor="SizeWE" Visibility="Collapsed" Focusable="False"
                           ToolTip="Drag to resize · double-click to reset"
-                          MouseDoubleClick="SplitDivider_MouseDoubleClick">
+                          MouseDoubleClick="SplitDivider_MouseDoubleClick"
+                          DragCompleted="SplitDivider_DragCompleted">
                 <GridSplitter.Template>
                     <ControlTemplate TargetType="GridSplitter">
                         <Grid Background="{TemplateBinding Background}">
@@ -93,6 +94,34 @@
                         </Border>
                         <TextBlock x:Name="TxtThumbnail" Margin="4,6,4,2" FontFamily="{StaticResource UiFont}" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="256"/>
+                    </StackPanel>
+                </Border>
+            </Popup>
+
+            <!-- Split view: on / off and which session goes in each pane -->
+            <Popup x:Name="SplitPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=BtnSplit}"
+                   AllowsTransparency="True" StaysOpen="False" VerticalOffset="10" PopupAnimation="Fade"
+                   Closed="SplitPopup_Closed">
+                <Border Width="380" Background="{StaticResource SurfaceSolidBrush}" BorderBrush="{StaticResource StrokeBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,12,12,8">
+                    <StackPanel>
+                        <CheckBox x:Name="ChkSplit" Style="{StaticResource ToggleSwitchStyle}" Focusable="False"
+                                  Content="Side by side" Checked="ChkSplit_Changed" Unchecked="ChkSplit_Changed" Margin="2,0,0,12"/>
+                        <TextBlock Text="Left" FontFamily="{StaticResource UiFont}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="2,0,0,4"/>
+                        <UniformGrid x:Name="SplitLeftChoices" Rows="1" Margin="0,0,0,10"/>
+                        <TextBlock Text="Right" FontFamily="{StaticResource UiFont}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="2,0,0,4"/>
+                        <UniformGrid x:Name="SplitRightChoices" Rows="1" Margin="0,0,0,8"/>
+                        <Border Height="1" Margin="0,2,0,4" Background="{StaticResource DividerBrush}"/>
+                        <UniformGrid Rows="1">
+                            <Button x:Name="BtnSwapSides" Style="{StaticResource MenuRowStyle}" Click="BtnSwapSides_Click">
+                                <TextBlock Text="Swap sides" HorizontalAlignment="Center"/>
+                            </Button>
+                            <Button x:Name="BtnEqualWidths" Style="{StaticResource MenuRowStyle}" Click="BtnEqualWidths_Click">
+                                <TextBlock Text="Equal widths" HorizontalAlignment="Center"/>
+                            </Button>
+                        </UniformGrid>
+                        <TextBlock x:Name="TxtSplitHint" FontFamily="{StaticResource UiFont}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" Margin="2,6,2,2"/>
                     </StackPanel>
                 </Border>
             </Popup>

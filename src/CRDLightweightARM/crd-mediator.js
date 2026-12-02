@@ -4,6 +4,7 @@
 // pausing video in background sessions, and black (not grey) bars around the remote screen.
 (function () {
     'use strict';
+    if (window.top !== window) return; // top-level document only, never inside iframes
     if (window.__crdShell) return; // run once per document
     window.__crdShell = true;
 
@@ -63,6 +64,23 @@
                     post('CONN_STATE:closed');
                 }
                 return result;
+            };
+        }
+    } catch (e) {}
+
+    // Clipboard from the remote computer: CRD calls navigator.clipboard.writeText, which Chromium refuses
+    // unless this page has focus. In split view only one pane has focus, so text copied on the other
+    // computer would be lost. Hand it to the app instead, which decides whether to put it on the clipboard.
+    try {
+        const clip = navigator.clipboard;
+        if (clip && clip.writeText) {
+            const originalWriteText = clip.writeText.bind(clip);
+            clip.writeText = function (text) {
+                if (document.hasFocus() || typeof text !== 'string' || !location.pathname.startsWith('/access/session/')) {
+                    return originalWriteText(text);
+                }
+                post('CLIPBOARD:' + text);
+                return Promise.resolve();
             };
         }
     } catch (e) {}
