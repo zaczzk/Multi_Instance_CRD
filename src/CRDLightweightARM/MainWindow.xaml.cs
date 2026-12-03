@@ -1079,7 +1079,7 @@ public partial class MainWindow : Window
         BtnFullscreen.ToolTip = $"{(_isFullscreen ? "Exit fullscreen" : "Fullscreen")}  ({Shortcuts.KeysFor(ShortcutAction.ToggleFullscreen)})";
         BtnPin.Content = _config.PinBar ? "" : "";
         BtnPin.ToolTip = _config.PinBar ? "Unpin: auto-hide this bar" : $"Pin this bar open  (reveal it any time by resting the pointer at the top edge, or {Shortcuts.KeysFor(ShortcutAction.ToggleBar)})";
-        BtnHide.ToolTip = $"Hide to the system tray  ({Shortcuts.GlobalShowHideKeys} brings it back)";
+        BtnMinimize.ToolTip = _config.MinimizeHidesToTray ? $"Minimise to the system tray  ({Shortcuts.GlobalShowHideKeys} brings it back)" : "Minimise to the taskbar";
     }
 
     private void ShowPeek(int index)
@@ -1148,7 +1148,8 @@ public partial class MainWindow : Window
     private void BtnKeys_Click(object sender, RoutedEventArgs e) => KeysPopup.IsOpen = !KeysPopup.IsOpen;
     private void BtnFullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
     private void BtnPin_Click(object sender, RoutedEventArgs e) => SetPinned(!_config.PinBar);
-    private void BtnHide_Click(object sender, RoutedEventArgs e) => HideToTray();
+    // Minimises like the title-bar button: to the taskbar, or to the tray if that setting is on (see StateChanged).
+    private void BtnMinimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void BtnSettings_Click(object sender, RoutedEventArgs e) => OpenSettings();
 
     #endregion
@@ -1363,7 +1364,7 @@ public partial class MainWindow : Window
             // Minimise goes to the tray instead of the taskbar (if enabled). After this event, so the
             // window is hidden from its minimised state; RestoreFromTray brings back the previous state.
             // Not while Settings is open: the dialog's "bring Settings to the front" paths would never show it again.
-            if (_config.MinimizeToTray && !_exiting && IsVisible && _settingsDialog == null) Dispatcher.BeginInvoke(() =>
+            if (_config.MinimizeHidesToTray && !_exiting && IsVisible && _settingsDialog == null) Dispatcher.BeginInvoke(() =>
             {
                 if (WindowState == WindowState.Minimized && IsVisible && _settingsDialog == null) HideToTray();
             });
@@ -1390,7 +1391,7 @@ public partial class MainWindow : Window
         Hide();
         ApplySessionActivity(); // IsVisible is now false: every session pauses (if enabled)
 
-        if (!_trayHintShown && (_config.MinimizeToTrayOnClose || _config.MinimizeToTray))
+        if (!_trayHintShown && (_config.MinimizeToTrayOnClose || _config.MinimizeHidesToTray))
         {
             _trayHintShown = true;
             _trayIcon.ShowNotification("Still running in the tray",

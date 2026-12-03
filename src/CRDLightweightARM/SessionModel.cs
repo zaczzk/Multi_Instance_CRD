@@ -39,8 +39,11 @@ public class AppConfig
     public int BarRevealDelayMs { get; set; } = 220;
     public bool StartFullscreen { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
-    /// <summary>Minimising hides the window to the tray (no taskbar button) instead of the taskbar.</summary>
-    public bool MinimizeToTray { get; set; } = true;
+    /// <summary>
+    /// Minimising hides the window to the tray (no taskbar button) instead of the taskbar. Off by default.
+    /// Stored under a new key: the old "MinimizeToTray" key defaulted to on, so old configs start at the taskbar.
+    /// </summary>
+    public bool MinimizeHidesToTray { get; set; } = false;
     public bool GlobalHotkeyEnabled { get; set; } = true;
 
     /// <summary>Split view (two sessions side by side) and its layout, remembered across restarts.</summary>
